@@ -1,0 +1,1839 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Gorilla Pull — 2D Physics &amp; Slicing Toy</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', sans-serif;
+      background: #1a2e1a;
+    }
+    .font-display { font-family: 'Fredoka', 'Inter', sans-serif; }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      cursor: grab;
+    }
+    canvas.grabbing {
+      cursor: grabbing;
+    }
+  </style>
+</head>
+<body class="flex flex-col h-screen w-screen overflow-hidden bg-emerald-950 text-slate-900">
+
+  <!-- Top HUD Bar -->
+  <header class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-5 sm:py-2.5 bg-amber-50/95 border-b-4 border-amber-900/20 shadow-md z-10">
+    <div class="flex items-center gap-2.5">
+      <div class="w-9 h-9 rounded-xl bg-amber-800 text-amber-100 flex items-center justify-center text-xl shadow-inner border-2 border-amber-950">
+        🦍
+      </div>
+      <div>
+        <h1 class="font-display text-lg sm:text-xl font-bold leading-tight text-amber-950 tracking-tight">Gorilla Pull</h1>
+        <p class="text-[11px] sm:text-xs text-amber-800/80 font-medium hidden sm:block">Pull limbs apart or drill across any piece to slice it!</p>
+      </div>
+    </div>
+
+    <!-- Stats Pills -->
+    <div class="flex items-center gap-2 sm:gap-3">
+      <div class="flex items-center gap-1.5 bg-red-100 border-2 border-red-300 text-red-900 px-2.5 py-1 rounded-full text-xs sm:text-sm font-semibold shadow-sm">
+        <span class="w-2.5 h-2.5 rounded-full bg-red-600 animate-pulse"></span>
+        <span>Pieces:</span>
+        <span id="partsCount" class="font-display font-bold text-red-700">6</span>
+      </div>
+      <div class="hidden md:flex items-center gap-1.5 bg-amber-100 border-2 border-amber-300 text-amber-900 px-2.5 py-1 rounded-full text-xs sm:text-sm font-semibold shadow-sm">
+        <span>Max Stretch:</span>
+        <span id="maxStretch" class="font-display font-bold text-amber-800">0 px</span>
+      </div>
+    </div>
+
+    <!-- Controls -->
+    <div class="flex items-center gap-1.5 sm:gap-2">
+      <div class="flex items-center bg-amber-900/10 p-0.5 rounded-xl border border-amber-900/15">
+        <button id="grabToolBtn" type="button" title="Grab & Pull Tool (G)"
+          class="px-2.5 py-1 rounded-lg text-xs sm:text-sm font-bold bg-amber-800 text-white transition shadow-sm">
+          ✋ Grab
+        </button>
+        <button id="drillToolBtn" type="button" title="Drill Tool — drag across any piece to slice it in half (D)"
+          class="px-2.5 py-1 rounded-lg text-xs sm:text-sm font-bold text-amber-950 hover:bg-amber-200/60 transition">
+          🔩 Drill
+        </button>
+      </div>
+      <button id="pinTorsoBtn" type="button" title="Lock/unlock body in place (or right-click any piece)"
+        class="px-2.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold border-2 border-amber-900/20 bg-white hover:bg-amber-100 text-amber-950 transition active:scale-95 shadow-sm">
+        📌 Pin Body
+      </button>
+      <button id="slowMoBtn" type="button" title="Toggle Slow Motion (Space)"
+        class="px-2.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold border-2 border-amber-900/20 bg-white hover:bg-amber-100 text-amber-950 transition active:scale-95 shadow-sm">
+        ⏱️ Slow-Mo
+      </button>
+      <button id="muteBtn" type="button" title="Toggle Sound Effects"
+        class="px-2.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold border-2 border-amber-900/20 bg-white hover:bg-amber-100 text-amber-950 transition active:scale-95 shadow-sm">
+        🔊 Sound
+      </button>
+      <button id="respawnBtn" type="button" title="Reset Monkey (R)"
+        class="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold border-2 border-emerald-800 bg-emerald-500 hover:bg-emerald-600 text-white transition active:scale-95 shadow-sm">
+        🔄 Respawn
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Game Stage -->
+  <main id="stageContainer" class="relative flex-1 w-full h-full overflow-hidden">
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- Subtle Floating Hint -->
+    <div id="hintToast" class="pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2 bg-slate-900/80 text-white text-xs sm:text-sm font-medium px-4 py-2 rounded-full shadow-lg backdrop-blur-sm transition-opacity duration-500 flex items-center gap-2 whitespace-nowrap">
+      <span>✋ Grab &amp; pull limbs off, or switch to 🔩 Drill &amp; swipe across any piece to slice it!</span>
+    </div>
+  </main>
+
+  <script>
+  (() => {
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const container = document.getElementById('stageContainer');
+
+    const partsCountEl = document.getElementById('partsCount');
+    const maxStretchEl = document.getElementById('maxStretch');
+    const grabToolBtn = document.getElementById('grabToolBtn');
+    const drillToolBtn = document.getElementById('drillToolBtn');
+    const pinTorsoBtn = document.getElementById('pinTorsoBtn');
+    const slowMoBtn = document.getElementById('slowMoBtn');
+    const muteBtn = document.getElementById('muteBtn');
+    const respawnBtn = document.getElementById('respawnBtn');
+    const hintToast = document.getElementById('hintToast');
+
+    // --- Audio Engine (Synthesized Web Audio API) ---
+    let audioCtx = null;
+    let isMuted = false;
+    let drillOsc = null;
+    let drillGain = null;
+
+    function ensureAudio() {
+      if (isMuted) return null;
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) audioCtx = new AC();
+      }
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      return audioCtx;
+    }
+
+    function playGrabSound() {
+      const ac = ensureAudio();
+      if (!ac) return;
+      const now = ac.currentTime;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(190, now);
+      osc.frequency.exponentialRampToValueAtTime(340, now + 0.06);
+      gain.gain.setValueAtTime(0.14, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start(now);
+      osc.stop(now + 0.085);
+    }
+
+    function playTearStartSound() {
+      const ac = ensureAudio();
+      if (!ac) return;
+      const now = ac.currentTime;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(140, now);
+      osc.frequency.exponentialRampToValueAtTime(75, now + 0.16);
+      gain.gain.setValueAtTime(0.16, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      const filter = ac.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(700, now);
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(ac.destination);
+      osc.start(now);
+      osc.stop(now + 0.19);
+    }
+
+    function playStrandSnapSound(pitchBoost = 1) {
+      const ac = ensureAudio();
+      if (!ac) return;
+      const now = ac.currentTime;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(480 * pitchBoost, now);
+      osc.frequency.exponentialRampToValueAtTime(110, now + 0.11);
+      gain.gain.setValueAtTime(0.2, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start(now);
+      osc.stop(now + 0.13);
+    }
+
+    function playThudSound(speed) {
+      const ac = ensureAudio();
+      if (!ac || speed < 140) return;
+      const now = ac.currentTime;
+      const vol = Math.min(0.2, (speed - 140) / 1500);
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(125, now);
+      osc.frequency.exponentialRampToValueAtTime(42, now + 0.1);
+      gain.gain.setValueAtTime(vol, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start(now);
+      osc.stop(now + 0.12);
+    }
+
+    function startDrillSound() {
+      const ac = ensureAudio();
+      if (!ac || drillOsc) return;
+      drillOsc = ac.createOscillator();
+      drillGain = ac.createGain();
+      const filter = ac.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 320;
+      drillOsc.type = 'sawtooth';
+      drillOsc.frequency.value = 115;
+      drillGain.gain.value = 0.08;
+      drillOsc.connect(filter);
+      filter.connect(drillGain);
+      drillGain.connect(ac.destination);
+      drillOsc.start();
+    }
+
+    function updateDrillSound(hittingBody) {
+      if (!drillOsc || !audioCtx) return;
+      drillOsc.frequency.setTargetAtTime(hittingBody ? 85 : 135, audioCtx.currentTime, 0.03);
+      drillGain.gain.setTargetAtTime(hittingBody ? 0.14 : 0.06, audioCtx.currentTime, 0.03);
+    }
+
+    function stopDrillSound() {
+      if (drillOsc) {
+        try { drillOsc.stop(); drillOsc.disconnect(); } catch (_) {}
+        drillOsc = null;
+        drillGain = null;
+      }
+    }
+
+    // --- Viewport & Sizing ---
+    let W = 800;
+    let H = 600;
+    let dpr = 1;
+    let floorY = 520;
+
+    function resize() {
+      const rect = container.getBoundingClientRect();
+      W = Math.max(300, rect.width);
+      H = Math.max(280, rect.height);
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(W * dpr);
+      canvas.height = Math.floor(H * dpr);
+      floorY = H - Math.max(46, Math.min(72, H * 0.11));
+
+      for (const p of pieces) {
+        p.cx = Math.max(20, Math.min(W - 20, p.cx));
+        p.cy = Math.max(20, Math.min(floorY - 12, p.cy));
+      }
+    }
+
+    // --- Polygon Geometry Helpers ---
+    function polyAreaAndCentroid(poly) {
+      let area2 = 0;
+      let cx = 0;
+      let cy = 0;
+      const n = poly.length;
+      for (let i = 0; i < n; i++) {
+        const a = poly[i];
+        const b = poly[(i + 1) % n];
+        const cross = a.x * b.y - b.x * a.y;
+        area2 += cross;
+        cx += (a.x + b.x) * cross;
+        cy += (a.y + b.y) * cross;
+      }
+      const area = Math.abs(area2) * 0.5;
+      if (Math.abs(area2) < 1e-5) {
+        let sx = 0, sy = 0;
+        for (const p of poly) { sx += p.x; sy += p.y; }
+        return { area: 1, cx: sx / n, cy: sy / n };
+      }
+      return { area, cx: cx / (3 * area2), cy: cy / (3 * area2) };
+    }
+
+    function localToWorld(piece, lx, ly) {
+      const c = Math.cos(piece.angle);
+      const s = Math.sin(piece.angle);
+      return {
+        x: piece.cx + lx * c - ly * s,
+        y: piece.cy + lx * s + ly * c
+      };
+    }
+
+    function worldToLocal(piece, wx, wy) {
+      const dx = wx - piece.cx;
+      const dy = wy - piece.cy;
+      const c = Math.cos(-piece.angle);
+      const s = Math.sin(-piece.angle);
+      return {
+        x: dx * c - dy * s,
+        y: dx * s + dy * c
+      };
+    }
+
+    function pointInPoly(px, py, poly) {
+      let inside = false;
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const xi = poly[i].x, yi = poly[i].y;
+        const xj = poly[j].x, yj = poly[j].y;
+        const intersect = ((yi > py) !== (yj > py)) &&
+          (px < ((xj - xi) * (py - yi)) / ((yj - yi) || 1e-9) + xi);
+        if (intersect) inside = !inside;
+      }
+      return inside;
+    }
+
+    // Split a polygon by an infinite line passing through A -> B (in local space)
+    function splitPolyByLine(poly, A, B) {
+      const dx = B.x - A.x;
+      const dy = B.y - A.y;
+      const len = Math.hypot(dx, dy);
+      if (len < 1e-4) return null;
+
+      function side(p) {
+        return (p.x - A.x) * dy - (p.y - A.y) * dx;
+      }
+
+      const posPoly = [];
+      const negPoly = [];
+      const intersections = [];
+
+      const n = poly.length;
+      for (let i = 0; i < n; i++) {
+        const p1 = poly[i];
+        const p2 = poly[(i + 1) % n];
+        const s1 = side(p1);
+        const s2 = side(p2);
+
+        if (s1 >= 0) posPoly.push({ x: p1.x, y: p1.y });
+        if (s1 <= 0) negPoly.push({ x: p1.x, y: p1.y });
+
+        if ((s1 > 0 && s2 < 0) || (s1 < 0 && s2 > 0)) {
+          const t = s1 / (s1 - s2);
+          const ix = p1.x + (p2.x - p1.x) * t;
+          const iy = p1.y + (p2.y - p1.y) * t;
+          const pt = { x: ix, y: iy };
+          posPoly.push({ x: ix, y: iy });
+          negPoly.push({ x: ix, y: iy });
+          intersections.push(pt);
+        }
+      }
+
+      if (posPoly.length < 3 || negPoly.length < 3 || intersections.length < 2) {
+        return null;
+      }
+
+      const infoPos = polyAreaAndCentroid(posPoly);
+      const infoNeg = polyAreaAndCentroid(negPoly);
+      if (infoPos.area < 130 || infoNeg.area < 130) return null;
+
+      return {
+        posPoly, negPoly,
+        infoPos, infoNeg,
+        cutA: intersections[0],
+        cutB: intersections[1]
+      };
+    }
+
+    // Shape generators
+    function makeCirclePoly(rx, ry, steps = 18) {
+      const pts = [];
+      for (let i = 0; i < steps; i++) {
+        const a = (i / steps) * Math.PI * 2;
+        pts.push({ x: Math.cos(a) * rx, y: Math.sin(a) * ry });
+      }
+      return pts;
+    }
+
+    function makeCapsulePoly(halfLen, rA, rB, steps = 10) {
+      const pts = [];
+      for (let i = 0; i <= steps; i++) {
+        const a = Math.PI * 0.5 + (i / steps) * Math.PI;
+        pts.push({ x: -halfLen + Math.cos(a) * rA, y: Math.sin(a) * rA });
+      }
+      for (let i = 0; i <= steps; i++) {
+        const a = -Math.PI * 0.5 + (i / steps) * Math.PI;
+        pts.push({ x: halfLen + Math.cos(a) * rB, y: Math.sin(a) * rB });
+      }
+      return pts;
+    }
+
+    // --- State ---
+    let pieces = [];
+    let joints = [];
+    let droplets = [];
+    let sparks = [];
+    let splatters = [];
+    let nextPieceId = 1;
+    let activeTool = 'grab';
+    let drillSpinAngle = 0;
+    let isDrillingBody = false;
+    let isSlowMo = false;
+    let isBodyPinned = false;
+    let maxStretchSeen = 0;
+    let hasInteracted = false;
+    let lastTime = 0;
+    let animFrameId = null;
+
+    // Track drill entry/exit per piece so dragging all the way across slices it!
+    const drillTrack = new Map(); // pieceId -> { entryX, entryY, lastX, lastY }
+
+    const pointer = {
+      x: 0,
+      y: 0,
+      down: false,
+      grabbedPiece: null,
+      grabLocalX: 0,
+      grabLocalY: 0
+    };
+
+    function createPiece(cx, cy, angle, poly, partType, textureOffset = { x: 0, y: 0 }) {
+      const { area, cx: ox, cy: oy } = polyAreaAndCentroid(poly);
+      // Re-center polygon around (0,0)
+      const centered = poly.map(p => ({ x: p.x - ox, y: p.y - oy }));
+      let maxR = 10;
+      for (const p of centered) {
+        maxR = Math.max(maxR, Math.hypot(p.x, p.y));
+      }
+      const worldCenter = {
+        x: cx + ox * Math.cos(angle) - oy * Math.sin(angle),
+        y: cy + ox * Math.sin(angle) + oy * Math.cos(angle)
+      };
+
+      const mass = Math.max(0.28, area * 0.00055);
+      return {
+        id: nextPieceId++,
+        cx: worldCenter.x,
+        cy: worldCenter.y,
+        vx: 0,
+        vy: 0,
+        angle,
+        angularVel: 0,
+        poly: centered,
+        area,
+        mass,
+        inertia: Math.max(80, mass * maxR * maxR * 0.55),
+        radius: maxR,
+        partType,
+        texOffset: { x: textureOffset.x - ox, y: textureOffset.y - oy },
+        holes: [],
+        cutEdges: [],
+        pinned: false
+      };
+    }
+
+    function createJoint(id, pieceA, localA, pieceB, localB, restLen, tearThreshold, canTear = true) {
+      return {
+        id,
+        a: pieceA,
+        localA: { ...localA },
+        b: pieceB,
+        localB: { ...localB },
+        restLen,
+        tearThreshold,
+        canTear,
+        state: 'attached', // 'attached' | 'stretching' | 'detached'
+        tension: 0,
+        strands: []
+      };
+    }
+
+    function spawnStrands(joint) {
+      const count = 7;
+      joint.strands = [];
+      const wa = localToWorld(joint.a, joint.localA.x, joint.localA.y);
+      const wb = localToWorld(joint.b, joint.localB.x, joint.localB.y);
+      for (let i = 0; i < count; i++) {
+        const spread = (i / (count - 1) - 0.5) * 24;
+        const maxLen = 200 + Math.random() * 230;
+        const baseWidth = 5 + Math.random() * 7.5;
+        const pts = [];
+        const segs = 6;
+        for (let s = 0; s <= segs; s++) {
+          const t = s / segs;
+          pts.push({
+            x: wa.x + (wb.x - wa.x) * t,
+            y: wa.y + (wb.y - wa.y) * t,
+            oldX: wa.x + (wb.x - wa.x) * t,
+            oldY: wa.y + (wb.y - wa.y) * t
+          });
+        }
+        joint.strands.push({
+          offsetX: spread,
+          offsetY: (Math.random() - 0.5) * 14,
+          maxLen,
+          baseWidth,
+          pts,
+          broken: false,
+          recoilTimer: 0
+        });
+      }
+    }
+
+    function spawnMonkey() {
+      pieces = [];
+      joints = [];
+      droplets = [];
+      sparks = [];
+      splatters = [];
+      drillTrack.clear();
+      nextPieceId = 1;
+      pointer.grabbedPiece = null;
+      pointer.down = false;
+      isBodyPinned = false;
+      maxStretchSeen = 0;
+      stopDrillSound();
+      updatePinBtnUI();
+
+      const cx = W * 0.5;
+      const cy = floorY - 76;
+
+      // Helper to align a child piece so its local anchor sits exactly on a world pivot
+      function alignPieceToPivot(piece, localAnchor, worldPivot) {
+        const cur = localToWorld(piece, localAnchor.x, localAnchor.y);
+        piece.cx += worldPivot.x - cur.x;
+        piece.cy += worldPivot.y - cur.y;
+      }
+
+      // 1. Torso (Legless Gorilla Body resting on grass)
+      const torsoPoly = makeCapsulePoly(32, 36, 44, 10);
+      const torso = createPiece(cx, cy, Math.PI * 0.5, torsoPoly, 'torso');
+      torso.mass = 6.5;
+
+      // 2. Left Upper Arm & Forearm+Hand (exact shoulder & elbow pivot alignment)
+      const lUpperPoly = makeCapsulePoly(30, 16, 15, 8);
+      const lUpper = createPiece(cx, cy, Math.PI * 0.68, lUpperPoly, 'lUpper');
+      const wLShoulder = localToWorld(torso, -18, 34);
+      alignPieceToPivot(lUpper, { x: -26, y: 0 }, wLShoulder);
+
+      const lForePoly = makeCapsulePoly(36, 15, 21, 9);
+      const lFore = createPiece(cx, cy, Math.PI * 0.96, lForePoly, 'lFore');
+      const wLElbow = localToWorld(lUpper, 26, 0);
+      alignPieceToPivot(lFore, { x: -32, y: 0 }, wLElbow);
+
+      // 3. Right Upper Arm & Forearm+Hand (exact shoulder & elbow pivot alignment)
+      const rUpperPoly = makeCapsulePoly(30, 16, 15, 8);
+      const rUpper = createPiece(cx, cy, Math.PI * 0.32, rUpperPoly, 'rUpper');
+      const wRShoulder = localToWorld(torso, -18, -34);
+      alignPieceToPivot(rUpper, { x: -26, y: 0 }, wRShoulder);
+
+      const rForePoly = makeCapsulePoly(36, 15, 21, 9);
+      const rFore = createPiece(cx, cy, Math.PI * 0.04, rForePoly, 'rFore');
+      const wRElbow = localToWorld(rUpper, 26, 0);
+      alignPieceToPivot(rFore, { x: -32, y: 0 }, wRElbow);
+
+      // 4. Head (exact neck pivot alignment, drawn last so it sits cleanly in front)
+      const headPoly = makeCirclePoly(38, 38, 18);
+      const head = createPiece(cx, cy, 0, headPoly, 'head');
+      const wNeck = localToWorld(torso, -36, 0);
+      alignPieceToPivot(head, { x: 0, y: 34 }, wNeck);
+
+      pieces.push(torso, lUpper, lFore, rUpper, rFore, head);
+
+      // Tight ball-and-socket joints (restLen = 2 so zero gap!)
+      joints.push(
+        createJoint('neck', torso, { x: -36, y: 0 }, head, { x: 0, y: 34 }, 2, 34, true),
+        createJoint('lShoulder', torso, { x: -18, y: 34 }, lUpper, { x: -26, y: 0 }, 2, 32, true),
+        createJoint('lElbow', lUpper, { x: 26, y: 0 }, lFore, { x: -32, y: 0 }, 2, 46, true),
+        createJoint('rShoulder', torso, { x: -18, y: -34 }, rUpper, { x: -26, y: 0 }, 2, 32, true),
+        createJoint('rElbow', rUpper, { x: 26, y: 0 }, rFore, { x: -32, y: 0 }, 2, 46, true)
+      );
+
+      updateStatsUI();
+    }
+
+    function updateStatsUI() {
+      partsCountEl.textContent = `${pieces.length}`;
+      maxStretchEl.textContent = `${Math.round(maxStretchSeen)} px`;
+    }
+
+    function updatePinBtnUI() {
+      if (isBodyPinned) {
+        pinTorsoBtn.classList.add('bg-amber-300', 'border-amber-700');
+        pinTorsoBtn.classList.remove('bg-white');
+        pinTorsoBtn.textContent = '📌 Body Pinned';
+      } else {
+        pinTorsoBtn.classList.remove('bg-amber-300', 'border-amber-700');
+        pinTorsoBtn.classList.add('bg-white');
+        pinTorsoBtn.textContent = '📌 Pin Body';
+      }
+    }
+
+    // --- Unlimited Arbitrary Polygon Slicing ---
+    function slicePiece(piece, worldA, worldB) {
+      if (pieces.length >= 80 || piece.area < 280) return false;
+
+      const locA = worldToLocal(piece, worldA.x, worldA.y);
+      const locB = worldToLocal(piece, worldB.x, worldB.y);
+      const res = splitPolyByLine(piece.poly, locA, locB);
+      if (!res) return false;
+
+      const { posPoly, negPoly, infoPos, infoNeg, cutA, cutB } = res;
+
+      // Create 2 new independent polygon pieces
+      const p1 = createPiece(piece.cx, piece.cy, piece.angle, posPoly, piece.partType, piece.texOffset);
+      const p2 = createPiece(piece.cx, piece.cy, piece.angle, negPoly, piece.partType, piece.texOffset);
+
+      p1.vx = piece.vx; p1.vy = piece.vy; p1.angularVel = piece.angularVel;
+      p2.vx = piece.vx; p2.vy = piece.vy; p2.angularVel = piece.angularVel;
+      p1.pinned = piece.pinned;
+      p2.pinned = piece.pinned;
+
+      // Distribute existing holes to whichever half contains them
+      for (const h of piece.holes) {
+        const sideVal = (h.x - locA.x) * (locB.y - locA.y) - (h.y - locA.y) * (locB.x - locA.x);
+        if (sideVal >= 0) {
+          p1.holes.push({ ...h, x: h.x - infoPos.cx, y: h.y - infoPos.cy });
+        } else {
+          p2.holes.push({ ...h, x: h.x - infoNeg.cx, y: h.y - infoNeg.cy });
+        }
+      }
+
+      // Preserve existing cut edges + add the new torn red cut edge!
+      for (const ce of piece.cutEdges) {
+        const mx = (ce.ax + ce.bx) * 0.5;
+        const my = (ce.ay + ce.by) * 0.5;
+        const sideVal = (mx - locA.x) * (locB.y - locA.y) - (my - locA.y) * (locB.x - locA.x);
+        if (sideVal >= 0) {
+          p1.cutEdges.push({ ax: ce.ax - infoPos.cx, ay: ce.ay - infoPos.cy, bx: ce.bx - infoPos.cx, by: ce.by - infoPos.cy });
+        } else {
+          p2.cutEdges.push({ ax: ce.ax - infoNeg.cx, ay: ce.ay - infoNeg.cy, bx: ce.bx - infoNeg.cx, by: ce.by - infoNeg.cy });
+        }
+      }
+      p1.cutEdges.push({ ax: cutA.x - infoPos.cx, ay: cutA.y - infoPos.cy, bx: cutB.x - infoPos.cx, by: cutB.y - infoPos.cy });
+      p2.cutEdges.push({ ax: cutA.x - infoNeg.cx, ay: cutA.y - infoNeg.cy, bx: cutB.x - infoNeg.cx, by: cutB.y - infoNeg.cy });
+
+      // Re-attach any existing joints from `piece` to `p1` or `p2`
+      for (const j of joints) {
+        if (j.a === piece) {
+          const s = (j.localA.x - locA.x) * (locB.y - locA.y) - (j.localA.y - locA.y) * (locB.x - locA.x);
+          if (s >= 0) {
+            j.a = p1; j.localA.x -= infoPos.cx; j.localA.y -= infoPos.cy;
+          } else {
+            j.a = p2; j.localA.x -= infoNeg.cx; j.localA.y -= infoNeg.cy;
+          }
+        }
+        if (j.b === piece) {
+          const s = (j.localB.x - locA.x) * (locB.y - locA.y) - (j.localB.y - locA.y) * (locB.x - locA.x);
+          if (s >= 0) {
+            j.b = p1; j.localB.x -= infoPos.cx; j.localB.y -= infoPos.cy;
+          } else {
+            j.b = p2; j.localB.x -= infoNeg.cx; j.localB.y -= infoNeg.cy;
+          }
+        }
+      }
+
+      // Replace `piece` with `p1` and `p2`
+      const idx = pieces.indexOf(piece);
+      if (idx !== -1) pieces.splice(idx, 1, p1, p2);
+      else pieces.push(p1, p2);
+
+      // Update pointer grab if needed
+      if (pointer.grabbedPiece === piece) {
+        pointer.grabbedPiece = null;
+      }
+
+      // Create a red cheese-pull joint right across the fresh cut!
+      const cutMidLocal = { x: (cutA.x + cutB.x) * 0.5, y: (cutA.y + cutB.y) * 0.5 };
+      const anchor1 = { x: cutMidLocal.x - infoPos.cx, y: cutMidLocal.y - infoPos.cy };
+      const anchor2 = { x: cutMidLocal.x - infoNeg.cx, y: cutMidLocal.y - infoNeg.cy };
+      const sliceJoint = createJoint(`slice_${p1.id}_${p2.id}`, p1, anchor1, p2, anchor2, 8, 5, true);
+      sliceJoint.state = 'stretching';
+      spawnStrands(sliceJoint);
+      joints.push(sliceJoint);
+
+      // Slight separation impulse perpendicular to cut
+      const wMid = localToWorld(piece, cutMidLocal.x, cutMidLocal.y);
+      const cutDirX = worldB.x - worldA.x;
+      const cutDirY = worldB.y - worldA.y;
+      const cutLen = Math.hypot(cutDirX, cutDirY) || 1;
+      const perpX = -cutDirY / cutLen;
+      const perpY = cutDirX / cutLen;
+      if (!p1.pinned) { p1.vx -= perpX * 45; p1.vy -= perpY * 45 + 35; }
+      if (!p2.pinned) { p2.vx += perpX * 45; p2.vy += perpY * 45 + 35; }
+
+      playTearStartSound();
+      playStrandSnapSound(0.8);
+      for (let k = 0; k < 10; k++) {
+        spawnDroplet(wMid.x, wMid.y, (Math.random() - 0.5) * 200, -70 - Math.random() * 120, 4.2);
+      }
+      updateStatsUI();
+      return true;
+    }
+
+    // --- Droplets & Splatter ---
+    function spawnDroplet(x, y, vx = 0, vy = 0, size = 4) {
+      if (droplets.length > 150) return;
+      droplets.push({
+        x, y,
+        vx: vx + (Math.random() - 0.5) * 90,
+        vy: vy + (Math.random() - 0.5) * 60,
+        r: size * (0.7 + Math.random() * 0.6)
+      });
+    }
+
+    function addSplatter(x, size) {
+      if (splatters.length > 60) splatters.shift();
+      splatters.push({
+        x,
+        y: floorY + 2 + Math.random() * 5,
+        rx: size * (1.4 + Math.random() * 1.4),
+        ry: size * (0.35 + Math.random() * 0.25),
+        alpha: 0.85
+      });
+    }
+
+    // --- Physics Step ---
+    function applyImpulseAtPoint(piece, wx, wy, ix, iy) {
+      if (piece.pinned) return;
+      piece.vx += ix / piece.mass;
+      piece.vy += iy / piece.mass;
+      const rx = wx - piece.cx;
+      const ry = wy - piece.cy;
+      const torque = rx * iy - ry * ix;
+      piece.angularVel += torque / piece.inertia;
+    }
+
+    function stepPhysics(rawDt) {
+      const timeScale = isSlowMo ? 0.28 : 1.0;
+      const totalDt = Math.min(rawDt, 0.033) * timeScale;
+      const subSteps = 4;
+      const dt = totalDt / subSteps;
+      const gravity = 1080;
+
+      for (let step = 0; step < subSteps; step++) {
+        // 1. Gravity & Damping
+        for (const p of pieces) {
+          if (p.pinned) {
+            p.vx = 0; p.vy = 0; p.angularVel = 0;
+            continue;
+          }
+          p.vy += gravity * dt;
+          p.vx *= 0.996;
+          p.vy *= 0.996;
+          p.angularVel *= 0.975;
+        }
+
+        // 2. Gentle upright helper on intact torso & head so the monkey sits naturally
+        const torso = pieces.find(p => p.partType === 'torso' && p.area > 3500);
+        const headP = pieces.find(p => p.partType === 'head' && p.area > 3500);
+        const neckJ = joints[0];
+        if (torso && !torso.pinned && neckJ && neckJ.state === 'attached') {
+          const angleErr = (Math.PI * 0.5) - torso.angle;
+          torso.angularVel += angleErr * 48 * dt;
+          torso.angularVel *= 0.92;
+        }
+        if (headP && !headP.pinned && neckJ && neckJ.state === 'attached' && pointer.grabbedPiece !== headP) {
+          const headErr = 0 - headP.angle;
+          headP.angularVel += headErr * 32 * dt;
+          headP.angularVel *= 0.9;
+        }
+
+        // 3. Mouse / Touch Spring-Damper Grabbing
+        if (activeTool === 'grab' && pointer.down && pointer.grabbedPiece) {
+          const g = pointer.grabbedPiece;
+          if (!g.pinned) {
+            const wGrab = localToWorld(g, pointer.grabLocalX, pointer.grabLocalY);
+            const dx = pointer.x - wGrab.x;
+            const dy = pointer.y - wGrab.y;
+
+            const rx = wGrab.x - g.cx;
+            const ry = wGrab.y - g.cy;
+            const vxPt = g.vx - g.angularVel * ry;
+            const vyPt = g.vy + g.angularVel * rx;
+
+            const k = 1500;
+            const c = 36;
+            let fx = (k * dx - c * vxPt) * dt;
+            let fy = (k * dy - c * vyPt) * dt;
+
+            const maxImp = 420 * g.mass;
+            const mag = Math.hypot(fx, fy);
+            if (mag > maxImp) {
+              fx = (fx / mag) * maxImp;
+              fy = (fy / mag) * maxImp;
+            }
+            applyImpulseAtPoint(g, wGrab.x, wGrab.y, fx, fy);
+          }
+        }
+
+        // 4. Solve Joints (Attached & Cheese-Pull Stretching)
+        for (const j of joints) {
+          if (j.state === 'detached') continue;
+          const wa = localToWorld(j.a, j.localA.x, j.localA.y);
+          const wb = localToWorld(j.b, j.localB.x, j.localB.y);
+          const dx = wb.x - wa.x;
+          const dy = wb.y - wa.y;
+          const dist = Math.hypot(dx, dy) || 0.0001;
+
+          if (j.state === 'attached') {
+            const stretch = Math.max(0, dist - j.restLen);
+            j.tension = Math.min(1, stretch / j.tearThreshold);
+
+            if (j.canTear && stretch > j.tearThreshold) {
+              j.state = 'stretching';
+              spawnStrands(j);
+              playTearStartSound();
+              for (let k = 0; k < 6; k++) {
+                spawnDroplet((wa.x + wb.x) * 0.5, (wa.y + wb.y) * 0.5, 0, -40, 4.5);
+              }
+            } else if (dist > j.restLen) {
+              const nx = dx / dist;
+              const ny = dy / dist;
+              const stiff = 2400 - j.tension * 1200;
+              const imp = stretch * stiff * dt;
+              applyImpulseAtPoint(j.a, wa.x, wa.y, nx * imp, ny * imp);
+              applyImpulseAtPoint(j.b, wb.x, wb.y, -nx * imp, -ny * imp);
+
+              // Joint velocity damping
+              const dvx = j.b.vx - j.a.vx;
+              const dvy = j.b.vy - j.a.vy;
+              const rel = dvx * nx + dvy * ny;
+              const dampImp = rel * 0.12;
+              applyImpulseAtPoint(j.a, wa.x, wa.y, nx * dampImp, ny * dampImp);
+              applyImpulseAtPoint(j.b, wb.x, wb.y, -nx * dampImp, -ny * dampImp);
+            }
+          } else if (j.state === 'stretching') {
+            if (dist > maxStretchSeen) {
+              maxStretchSeen = dist;
+              updateStatsUI();
+            }
+
+            let activeStrands = 0;
+            for (const st of j.strands) {
+              if (st.broken) {
+                st.recoilTimer = Math.max(0, st.recoilTimer - dt);
+                continue;
+              }
+              if (dist > st.maxLen) {
+                st.broken = true;
+                st.recoilTimer = 0.25;
+                playStrandSnapSound(0.85 + Math.random() * 0.5);
+                const nx = dx / dist;
+                const ny = dy / dist;
+                applyImpulseAtPoint(j.b, wb.x, wb.y, -nx * 45, -ny * 45);
+                applyImpulseAtPoint(j.a, wa.x, wa.y, nx * 25, ny * 25);
+
+                const midX = (wa.x + wb.x) * 0.5 + st.offsetX * 0.4;
+                const midY = (wa.y + wb.y) * 0.5 + st.offsetY * 0.4;
+                for (let d = 0; d < 4; d++) {
+                  spawnDroplet(midX, midY, (Math.random() - 0.5) * 120, -30, 3.5);
+                }
+              } else {
+                activeStrands++;
+              }
+            }
+
+            if (activeStrands === 0) {
+              j.state = 'detached';
+              j.tension = 0;
+            } else {
+              // Viscoelastic taffy pull-back
+              const ratio = activeStrands / j.strands.length;
+              if (dist > j.restLen) {
+                const nx = dx / dist;
+                const ny = dy / dist;
+                const stretch = dist - j.restLen;
+                const force = stretch * 18 * ratio * dt;
+                applyImpulseAtPoint(j.a, wa.x, wa.y, nx * force, ny * force);
+                applyImpulseAtPoint(j.b, wb.x, wb.y, -nx * force, -ny * force);
+              }
+
+              // Update strand intermediate physics points
+              for (const st of j.strands) {
+                if (st.broken) continue;
+                const pts = st.pts;
+                pts[0].x = wa.x + st.offsetX * 0.45;
+                pts[0].y = wa.y + st.offsetY * 0.45;
+                pts[pts.length - 1].x = wb.x + st.offsetX * 0.45;
+                pts[pts.length - 1].y = wb.y + st.offsetY * 0.45;
+
+                for (let i = 1; i < pts.length - 1; i++) {
+                  const pt = pts[i];
+                  const pvx = (pt.x - pt.oldX) * 0.92;
+                  const pvy = (pt.y - pt.oldY) * 0.92;
+                  pt.oldX = pt.x;
+                  pt.oldY = pt.y;
+                  pt.x += pvx;
+                  pt.y += pvy + gravity * 0.45 * dt * dt;
+                }
+
+                const targetSegLen = Math.max(8, (dist * 0.96) / (pts.length - 1));
+                for (let iter = 0; iter < 3; iter++) {
+                  for (let i = 0; i < pts.length - 1; i++) {
+                    const p1 = pts[i];
+                    const p2 = pts[i + 1];
+                    const sdx = p2.x - p1.x;
+                    const sdy = p2.y - p1.y;
+                    const sdist = Math.hypot(sdx, sdy) || 0.001;
+                    const sdiff = (sdist - targetSegLen) / sdist;
+                    if (i === 0) {
+                      p2.x -= sdx * sdiff * 0.85; p2.y -= sdy * sdiff * 0.85;
+                    } else if (i + 1 === pts.length - 1) {
+                      p1.x += sdx * sdiff * 0.85; p1.y += sdy * sdiff * 0.85;
+                    } else {
+                      p1.x += sdx * sdiff * 0.45; p1.y += sdy * sdiff * 0.45;
+                      p2.x -= sdx * sdiff * 0.45; p2.y -= sdy * sdiff * 0.45;
+                    }
+                  }
+                }
+              }
+
+              if (step === 0 && Math.random() < 0.09) {
+                const live = j.strands.filter(s => !s.broken);
+                if (live.length) {
+                  const pick = live[Math.floor(Math.random() * live.length)];
+                  const mid = pick.pts[Math.floor(pick.pts.length / 2)];
+                  spawnDroplet(mid.x, mid.y, 0, 20, 3.2);
+                }
+              }
+            }
+          }
+        }
+
+        // 5. Integrate Positions & Collide Polygon Vertices with Floor/Walls
+        for (const p of pieces) {
+          if (p.pinned) continue;
+          p.cx += p.vx * dt;
+          p.cy += p.vy * dt;
+          p.angle += p.angularVel * dt;
+
+          let maxPenY = 0;
+          let contactX = p.cx;
+          for (const v of p.poly) {
+            const w = localToWorld(p, v.x, v.y);
+            if (w.y > floorY) {
+              const pen = w.y - floorY;
+              if (pen > maxPenY) {
+                maxPenY = pen;
+                contactX = w.x;
+              }
+            }
+            if (w.x < 0) {
+              p.cx += -w.x;
+              p.vx = Math.abs(p.vx) * 0.4;
+            } else if (w.x > W) {
+              p.cx -= (w.x - W);
+              p.vx = -Math.abs(p.vx) * 0.4;
+            }
+            if (w.y < 0) {
+              p.cy += -w.y;
+              p.vy = Math.abs(p.vy) * 0.3;
+            }
+          }
+
+          if (maxPenY > 0) {
+            if (step === 0 && p.vy > 180) playThudSound(p.vy);
+            p.cy -= maxPenY;
+            if (p.vy > 0) {
+              p.vy = -p.vy * 0.28;
+              const rx = contactX - p.cx;
+              p.angularVel += (rx * (-p.vy * 0.02)) / p.inertia;
+            }
+            // High static/kinetic friction on grass
+            const fric = (p.partType === 'torso' && Math.abs(p.vx) < 28) ? 0.55 : 0.88;
+            p.vx *= fric;
+            p.angularVel *= 0.85;
+          }
+        }
+      }
+
+      // 6. Drill Tool Logic: Punch holes anywhere & Slice any piece when dragged all the way across!
+      isDrillingBody = false;
+      if (activeTool === 'drill' && pointer.down) {
+        drillSpinAngle += totalDt * 45;
+        const tipX = pointer.x;
+        const tipY = pointer.y;
+
+        // Check each piece to see if drill tip is inside or just exited!
+        const piecesSnapshot = [...pieces];
+        for (const p of piecesSnapshot) {
+          const loc = worldToLocal(p, tipX, tipY);
+          const inside = pointInPoly(loc.x, loc.y, p.poly);
+
+          if (inside) {
+            isDrillingBody = true;
+            if (!p.pinned) p.cx += (Math.random() - 0.5) * 2.2;
+
+            // Record entry point or update last inside point
+            let tr = drillTrack.get(p.id);
+            if (!tr) {
+              drillTrack.set(p.id, { entryX: tipX, entryY: tipY, lastX: tipX, lastY: tipY });
+            } else {
+              tr.lastX = tipX;
+              tr.lastY = tipY;
+            }
+
+            // Punch or grow a realistic hole at this spot
+            let nearHole = null;
+            for (const h of p.holes) {
+              if (Math.hypot(h.x - loc.x, h.y - loc.y) < 13) {
+                nearHole = h;
+                break;
+              }
+            }
+            if (nearHole) {
+              nearHole.r = Math.min(nearHole.maxR, nearHole.r + totalDt * 24);
+            } else if (p.holes.length < 40) {
+              const jag = [];
+              for (let k = 0; k < 12; k++) jag.push(0.82 + Math.random() * 0.36);
+              p.holes.push({
+                x: loc.x,
+                y: loc.y,
+                r: 3.5,
+                maxR: 8.5 + Math.random() * 5.5,
+                jag,
+                dripLen: 4 + Math.random() * 10
+              });
+            }
+
+            // Droplets & sparks
+            if (Math.random() < 0.55) {
+              spawnDroplet(tipX, tipY, (Math.random() - 0.5) * 180, -80 - Math.random() * 120, 3.6);
+            }
+            if (Math.random() < 0.7 && sparks.length < 60) {
+              sparks.push({
+                x: tipX, y: tipY,
+                vx: (Math.random() - 0.5) * 260,
+                vy: -60 - Math.random() * 180,
+                life: 0.35 + Math.random() * 0.2
+              });
+            }
+          } else {
+            // If we were inside this piece and just exited, check if we dragged across it -> SLICE!
+            const tr = drillTrack.get(p.id);
+            if (tr) {
+              const span = Math.hypot(tipX - tr.entryX, tipY - tr.entryY);
+              drillTrack.delete(p.id);
+              if (span >= 14) {
+                slicePiece(p, { x: tr.entryX, y: tr.entryY }, { x: tipX, y: tipY });
+              }
+            }
+          }
+        }
+        updateDrillSound(isDrillingBody);
+      } else {
+        drillTrack.clear();
+      }
+
+      // 7. Sparks & Droplets
+      for (let i = sparks.length - 1; i >= 0; i--) {
+        const sp = sparks[i];
+        sp.vy += gravity * 0.5 * totalDt;
+        sp.x += sp.vx * totalDt;
+        sp.y += sp.vy * totalDt;
+        sp.life -= totalDt;
+        if (sp.life <= 0) sparks.splice(i, 1);
+      }
+
+      for (let i = droplets.length - 1; i >= 0; i--) {
+        const d = droplets[i];
+        d.vy += gravity * totalDt;
+        d.x += d.vx * totalDt;
+        d.y += d.vy * totalDt;
+        if (d.y + d.r >= floorY) {
+          addSplatter(d.x, d.r);
+          droplets.splice(i, 1);
+        } else if (d.x < -20 || d.x > W + 20) {
+          droplets.splice(i, 1);
+        }
+      }
+
+      for (let i = splatters.length - 1; i >= 0; i--) {
+        splatters[i].alpha -= 0.015 * totalDt;
+        if (splatters[i].alpha <= 0) splatters.splice(i, 1);
+      }
+    }
+
+    // --- Rendering ---
+    function drawBackground() {
+      const skyGrad = ctx.createLinearGradient(0, 0, 0, floorY);
+      skyGrad.addColorStop(0, '#7dd3fc');
+      skyGrad.addColorStop(0.65, '#bae6fd');
+      skyGrad.addColorStop(1, '#dcfce7');
+      ctx.fillStyle = skyGrad;
+      ctx.fillRect(0, 0, W, floorY);
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+      drawCloud(W * 0.18, H * 0.16, 42);
+      drawCloud(W * 0.76, H * 0.12, 54);
+
+      ctx.fillStyle = '#4ade80';
+      ctx.beginPath();
+      ctx.moveTo(0, floorY);
+      ctx.quadraticCurveTo(W * 0.25, floorY - 75, W * 0.55, floorY - 20);
+      ctx.quadraticCurveTo(W * 0.8, floorY - 85, W, floorY - 30);
+      ctx.lineTo(W, floorY);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#22c55e';
+      ctx.beginPath();
+      ctx.moveTo(0, floorY);
+      ctx.quadraticCurveTo(W * 0.15, floorY - 40, W * 0.35, floorY);
+      ctx.quadraticCurveTo(W * 0.65, floorY - 50, W, floorY - 10);
+      ctx.lineTo(W, floorY);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#16a34a';
+      ctx.fillRect(0, floorY, W, 14);
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(0, floorY + 14, W, H - floorY - 14);
+
+      ctx.strokeStyle = '#14532d';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(0, floorY);
+      ctx.lineTo(W, floorY);
+      ctx.stroke();
+
+      for (const sp of splatters) {
+        ctx.save();
+        ctx.globalAlpha = sp.alpha;
+        ctx.fillStyle = '#dc2626';
+        ctx.beginPath();
+        ctx.ellipse(sp.x, sp.y, sp.rx, sp.ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fca5a5';
+        ctx.beginPath();
+        ctx.ellipse(sp.x - sp.rx * 0.25, sp.y - sp.ry * 0.2, sp.rx * 0.25, sp.ry * 0.25, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    function drawCloud(x, y, s) {
+      ctx.beginPath();
+      ctx.arc(x, y, s * 0.6, 0, Math.PI * 2);
+      ctx.arc(x + s * 0.55, y - s * 0.12, s * 0.5, 0, Math.PI * 2);
+      ctx.arc(x + s * 1.05, y + s * 0.05, s * 0.45, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    function drawRedStump(x, y, r) {
+      ctx.save();
+      ctx.fillStyle = '#991b1b';
+      ctx.beginPath();
+      ctx.arc(x, y, r + 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#dc2626';
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fca5a5';
+      ctx.beginPath();
+      ctx.arc(x - r * 0.3, y - r * 0.3, r * 0.28, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function drawCheesePullJoint(j) {
+      const wa = localToWorld(j.a, j.localA.x, j.localA.y);
+      const wb = localToWorld(j.b, j.localB.x, j.localB.y);
+
+      if (j.state === 'attached') {
+        if (j.tension > 0.15) {
+          ctx.save();
+          ctx.strokeStyle = `rgba(220, 38, 38, ${j.tension * 0.85})`;
+          ctx.lineWidth = 10 + j.tension * 8;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(wa.x, wa.y);
+          ctx.lineTo(wb.x, wb.y);
+          ctx.stroke();
+          ctx.restore();
+        }
+        return;
+      }
+
+      if (j.state === 'detached') {
+        drawRedStump(wa.x, wa.y, 9);
+        drawRedStump(wb.x, wb.y, 9);
+        return;
+      }
+
+      const dist = Math.hypot(wb.x - wa.x, wb.y - wa.y) || 1;
+      drawRedStump(wa.x, wa.y, 12);
+      drawRedStump(wb.x, wb.y, 12);
+
+      for (const st of j.strands) {
+        if (st.broken) {
+          if (st.recoilTimer > 0) {
+            const t = st.recoilTimer / 0.25;
+            ctx.save();
+            ctx.strokeStyle = '#dc2626';
+            ctx.lineWidth = Math.max(1.5, st.baseWidth * 0.4 * t);
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(wa.x + st.offsetX * 0.4, wa.y + st.offsetY * 0.4);
+            ctx.lineTo(
+              wa.x + (wb.x - wa.x) * 0.25 * t,
+              wa.y + (wb.y - wa.y) * 0.25 * t + 18 * (1 - t)
+            );
+            ctx.stroke();
+            ctx.restore();
+          }
+          continue;
+        }
+
+        const ratio = Math.min(1, dist / st.maxLen);
+        const midThickness = st.baseWidth * Math.max(0.14, 1 - 0.84 * ratio);
+        const pts = st.pts;
+
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        for (let i = 0; i < pts.length - 1; i++) {
+          const p1 = pts[i];
+          const p2 = pts[i + 1];
+          const segT = (i + 0.5) / (pts.length - 1);
+          const endFactor = 1 + 1.6 * Math.pow(Math.abs(segT - 0.5) * 2, 2.2);
+          const w = Math.max(1.5, midThickness * endFactor);
+
+          ctx.strokeStyle = '#7f1d1d';
+          ctx.lineWidth = w + 3;
+          ctx.beginPath();
+          ctx.moveTo(p1.x, p1.y);
+          ctx.lineTo(p2.x, p2.y);
+          ctx.stroke();
+
+          ctx.strokeStyle = ratio > 0.78 ? '#ef4444' : '#dc2626';
+          ctx.lineWidth = w;
+          ctx.beginPath();
+          ctx.moveTo(p1.x, p1.y);
+          ctx.lineTo(p2.x, p2.y);
+          ctx.stroke();
+
+          if (w > 2.5) {
+            ctx.strokeStyle = 'rgba(254, 202, 202, 0.7)';
+            ctx.lineWidth = Math.max(1, w * 0.28);
+            ctx.beginPath();
+            ctx.moveTo(p1.x - 1, p1.y - 1.5);
+            ctx.lineTo(p2.x - 1, p2.y - 1.5);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+    }
+
+    function drawPiece(p) {
+      const furColor = '#5c4033';
+      const skinColor = '#eab38f';
+      const outlineColor = '#1e1b18';
+
+      ctx.save();
+      ctx.translate(p.cx, p.cy);
+      ctx.rotate(p.angle);
+
+      // Draw Ears on head pieces (checking which side of the head is present in this piece)
+      if (p.partType === 'head') {
+        for (const side of [-1, 1]) {
+          const ex = p.texOffset.x + side * 36;
+          const ey = p.texOffset.y - 2;
+          // Only draw ear if this piece owns that side of the head
+          if (pointInPoly(p.texOffset.x + side * 24, ey, p.poly)) {
+            ctx.fillStyle = furColor;
+            ctx.strokeStyle = outlineColor;
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.arc(ex, ey, 11, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = skinColor;
+            ctx.beginPath();
+            ctx.arc(ex, ey, 6, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      // Build polygon path
+      ctx.beginPath();
+      for (let i = 0; i < p.poly.length; i++) {
+        const pt = p.poly[i];
+        if (i === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      }
+      ctx.closePath();
+
+      // Base Fur Fill
+      ctx.fillStyle = furColor;
+      ctx.fill();
+
+      // Clip interior details so even arbitrary diagonal slices keep faces/hands/belly cleanly clipped!
+      ctx.save();
+      ctx.clip();
+      ctx.translate(p.texOffset.x, p.texOffset.y);
+
+      if (p.partType === 'torso') {
+        // Tan Belly Patch (torso is rotated 90deg)
+        ctx.fillStyle = skinColor;
+        ctx.beginPath();
+        ctx.ellipse(6, 0, 28, 24, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(120, 75, 45, 0.35)';
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(-8, -8, 10, -1.2, 1.2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(-8, 8, 10, -1.2, 1.2);
+        ctx.stroke();
+      } else if (p.partType === 'head') {
+        // Face Mask
+        ctx.fillStyle = skinColor;
+        ctx.beginPath();
+        ctx.ellipse(0, 7, 26, 20, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(-11, -6, 12, 0, Math.PI * 2);
+        ctx.arc(11, -6, 12, 0, Math.PI * 2);
+        ctx.fill();
+
+        const isStressed = isDrillingBody || joints.some(j => j.state === 'stretching' || j.tension > 0.35) || pointer.grabbedPiece === p;
+        const neckBroken = joints[0] && joints[0].state === 'detached';
+
+        for (const side of [-1, 1]) {
+          const ex = side * 12;
+          const ey = -7;
+          if (neckBroken || p.area < 3600) {
+            ctx.strokeStyle = '#1e1b18';
+            ctx.lineWidth = 3.5;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(ex - 5, ey - 5); ctx.lineTo(ex + 5, ey + 5);
+            ctx.moveTo(ex + 5, ey - 5); ctx.lineTo(ex - 5, ey + 5);
+            ctx.stroke();
+          } else {
+            ctx.fillStyle = '#ffffff';
+            ctx.strokeStyle = '#1e1b18';
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.arc(ex, ey, isStressed ? 9.5 : 8, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            const lookX = Math.max(-3, Math.min(3, (pointer.x - p.cx) * 0.02));
+            const lookY = Math.max(-3, Math.min(3, (pointer.y - p.cy) * 0.02));
+            ctx.fillStyle = '#1e1b18';
+            ctx.beginPath();
+            ctx.arc(ex + lookX, ey + lookY, isStressed ? 3 : 4.2, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(ex + lookX - 1.5, ey + lookY - 1.5, 1.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Nostrils
+        ctx.fillStyle = '#78350f';
+        ctx.beginPath();
+        ctx.arc(-4, 4, 2.2, 0, Math.PI * 2);
+        ctx.arc(4, 4, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Mouth
+        ctx.strokeStyle = '#1e1b18';
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+        if (isStressed) {
+          ctx.fillStyle = '#7f1d1d';
+          ctx.beginPath();
+          ctx.ellipse(0, 15, 8, 6, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.arc(0, 11, 9, 0.25, Math.PI - 0.25);
+          ctx.stroke();
+        }
+      } else if (p.partType === 'lFore' || p.partType === 'rFore') {
+        // Gorilla Hand at tip (+38)
+        ctx.fillStyle = skinColor;
+        ctx.strokeStyle = outlineColor;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.ellipse(38, 0, 21, 18, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.strokeStyle = '#9a6b4c';
+        ctx.lineWidth = 2.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(42, -7); ctx.lineTo(50, -7);
+        ctx.moveTo(44, 0); ctx.lineTo(52, 0);
+        ctx.moveTo(42, 7); ctx.lineTo(50, 7);
+        ctx.stroke();
+      }
+      ctx.restore(); // end clip
+
+      // Draw Drilled Holes inside this piece
+      for (const h of p.holes) {
+        ctx.save();
+        ctx.translate(h.x, h.y);
+        const pts = h.jag ? h.jag.length : 12;
+
+        if (h.r > 5) {
+          ctx.fillStyle = 'rgba(185, 28, 28, 0.85)';
+          ctx.beginPath();
+          ctx.ellipse(0, h.r + h.dripLen * 0.45, Math.max(1.5, h.r * 0.25), h.dripLen * 0.55, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.fillStyle = '#b91c1c';
+        ctx.strokeStyle = '#7f1d1d';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        for (let i = 0; i < pts; i++) {
+          const ang = (i / pts) * Math.PI * 2;
+          const mult = h.jag ? h.jag[i] : 1;
+          const rr = (h.r + 3.2) * mult;
+          const px = Math.cos(ang) * rr;
+          const py = Math.sin(ang) * rr;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        const grad = ctx.createRadialGradient(-h.r * 0.2, -h.r * 0.2, 1, 0, 0, h.r);
+        grad.addColorStop(0, '#140202');
+        grad.addColorStop(0.65, '#3b0707');
+        grad.addColorStop(1, '#7f1d1d');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        for (let i = 0; i < pts; i++) {
+          const ang = (i / pts) * Math.PI * 2;
+          const mult = h.jag ? h.jag[i] : 1;
+          const rr = h.r * mult * 0.92;
+          const px = Math.cos(ang) * rr;
+          const py = Math.sin(ang) * rr;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(254, 202, 202, 0.55)';
+        ctx.lineWidth = 1.6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(1.5, h.r * 0.85), Math.PI * 1.1, Math.PI * 1.6);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Outer Cartoon Outline
+      ctx.beginPath();
+      for (let i = 0; i < p.poly.length; i++) {
+        const pt = p.poly[i];
+        if (i === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      }
+      ctx.closePath();
+      ctx.strokeStyle = outlineColor;
+      ctx.lineWidth = 4;
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+
+      // Raw Red Flesh along any sliced cutEdges!
+      for (const ce of p.cutEdges) {
+        ctx.strokeStyle = '#7f1d1d';
+        ctx.lineWidth = 8;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(ce.ax, ce.ay);
+        ctx.lineTo(ce.bx, ce.by);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#dc2626';
+        ctx.lineWidth = 4.5;
+        ctx.beginPath();
+        ctx.moveTo(ce.ax, ce.ay);
+        ctx.lineTo(ce.bx, ce.by);
+        ctx.stroke();
+      }
+
+      // Pin Marker
+      if (p.pinned) {
+        ctx.fillStyle = '#f59e0b';
+        ctx.strokeStyle = '#78350f';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+
+    function drawDrillCursor(x, y) {
+      const jitterX = (Math.random() - 0.5) * 3.5;
+      const jitterY = (Math.random() - 0.5) * 3.5;
+      ctx.save();
+      ctx.translate(x + jitterX, y + jitterY);
+      ctx.scale(1.65, 1.65);
+
+      ctx.fillStyle = '#cbd5e1';
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-22, 0);
+      ctx.lineTo(4, -5.5);
+      ctx.lineTo(4, 5.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      const phase = (drillSpinAngle % (Math.PI * 2)) / (Math.PI * 2);
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 1.8;
+      for (let i = 0; i < 3; i++) {
+        const bx = -14 + ((i + phase) % 3) * 6;
+        ctx.beginPath();
+        ctx.moveTo(bx, -3);
+        ctx.lineTo(bx + 3, 3);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = '#334155';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 2;
+      ctx.fillRect(4, -7.5, 9, 15);
+      ctx.strokeRect(4, -7.5, 9, 15);
+
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.roundRect(13, -12, 32, 22, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = '#92400e';
+      ctx.lineWidth = 1.6;
+      for (let v = 0; v < 3; v++) {
+        ctx.beginPath();
+        ctx.moveTo(31 + v * 4, -7);
+        ctx.lineTo(31 + v * 4, 5);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = '#dc2626';
+      ctx.beginPath();
+      ctx.roundRect(19, 9, 6, 7, 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#1e293b';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(24, 9, 12, 18, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#d97706';
+      ctx.beginPath();
+      ctx.roundRect(21, 25, 19, 8, 3);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    function render() {
+      ctx.save();
+      ctx.scale(dpr, dpr);
+
+      drawBackground();
+
+      for (const j of joints) {
+        drawCheesePullJoint(j);
+      }
+
+      for (const p of pieces) {
+        drawPiece(p);
+      }
+
+      // Draw active drill slice guide line when dragging through a piece
+      if (activeTool === 'drill' && pointer.down) {
+        for (const [pid, tr] of drillTrack.entries()) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(239, 68, 68, 0.7)';
+          ctx.lineWidth = 3;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(tr.entryX, tr.entryY);
+          ctx.lineTo(pointer.x, pointer.y);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      for (const d of droplets) {
+        ctx.fillStyle = '#dc2626';
+        ctx.strokeStyle = '#7f1d1d';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      for (const sp of sparks) {
+        ctx.fillStyle = sp.life > 0.2 ? '#fef08a' : '#f97316';
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      if (activeTool === 'grab' && pointer.down && pointer.grabbedPiece) {
+        const wGrab = localToWorld(pointer.grabbedPiece, pointer.grabLocalX, pointer.grabLocalY);
+        const pullDist = Math.hypot(pointer.x - wGrab.x, pointer.y - wGrab.y);
+        if (pullDist > 6) {
+          const stress = Math.min(1, pullDist / 90);
+          ctx.save();
+          ctx.strokeStyle = `rgba(255, ${Math.round(255 - stress * 170)}, ${Math.round(255 - stress * 170)}, 0.8)`;
+          ctx.lineWidth = Math.max(2, 5 - stress * 2.5);
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(wGrab.x, wGrab.y);
+          ctx.lineTo(pointer.x, pointer.y);
+          ctx.stroke();
+
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+          ctx.beginPath();
+          ctx.arc(wGrab.x, wGrab.y, 5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      if (activeTool === 'drill' && pointer.down) {
+        drawDrillCursor(pointer.x + 36, pointer.y);
+      }
+
+      ctx.restore();
+    }
+
+    // --- Input Handling ---
+    function getPointerPos(e) {
+      const rect = canvas.getBoundingClientRect();
+      return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    }
+
+    function findPieceAt(wx, wy) {
+      for (let i = pieces.length - 1; i >= 0; i--) {
+        const p = pieces[i];
+        const loc = worldToLocal(p, wx, wy);
+        if (pointInPoly(loc.x, loc.y, p.poly)) {
+          return { piece: p, localX: loc.x, localY: loc.y };
+        }
+      }
+      // Fallback generous grab within 12px of center
+      let best = null, bestD = Infinity;
+      for (const p of pieces) {
+        const d = Math.hypot(p.cx - wx, p.cy - wy);
+        if (d < p.radius + 12 && d < bestD) {
+          bestD = d;
+          const loc = worldToLocal(p, wx, wy);
+          best = { piece: p, localX: loc.x, localY: loc.y };
+        }
+      }
+      return best;
+    }
+
+    canvas.addEventListener('pointerdown', (e) => {
+      ensureAudio();
+      const pos = getPointerPos(e);
+      pointer.x = pos.x;
+      pointer.y = pos.y;
+
+      if (e.button === 2) {
+        const hit = findPieceAt(pos.x, pos.y);
+        if (hit) hit.piece.pinned = !hit.piece.pinned;
+        return;
+      }
+
+      if (activeTool === 'drill') {
+        pointer.down = true;
+        drillTrack.clear();
+        canvas.style.cursor = 'none';
+        canvas.setPointerCapture(e.pointerId);
+        startDrillSound();
+        if (!hasInteracted) {
+          hasInteracted = true;
+          setTimeout(() => { hintToast.style.opacity = '0'; }, 2400);
+        }
+        return;
+      }
+
+      const hit = findPieceAt(pos.x, pos.y);
+      if (hit) {
+        pointer.down = true;
+        pointer.grabbedPiece = hit.piece;
+        pointer.grabLocalX = hit.localX;
+        pointer.grabLocalY = hit.localY;
+        canvas.classList.add('grabbing');
+        canvas.setPointerCapture(e.pointerId);
+        playGrabSound();
+        if (!hasInteracted) {
+          hasInteracted = true;
+          setTimeout(() => { hintToast.style.opacity = '0'; }, 2400);
+        }
+      }
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      const pos = getPointerPos(e);
+      pointer.x = pos.x;
+      pointer.y = pos.y;
+    });
+
+    function releasePointer() {
+      pointer.down = false;
+      pointer.grabbedPiece = null;
+      drillTrack.clear();
+      canvas.classList.remove('grabbing');
+      if (activeTool === 'drill') canvas.style.cursor = 'crosshair';
+      stopDrillSound();
+    }
+
+    canvas.addEventListener('pointerup', releasePointer);
+    canvas.addEventListener('pointercancel', releasePointer);
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    // --- UI Controls ---
+    function setTool(tool) {
+      activeTool = tool;
+      pointer.down = false;
+      pointer.grabbedPiece = null;
+      drillTrack.clear();
+      stopDrillSound();
+      if (tool === 'drill') {
+        drillToolBtn.classList.add('bg-amber-800', 'text-white', 'shadow-sm');
+        drillToolBtn.classList.remove('text-amber-950', 'hover:bg-amber-200/60');
+        grabToolBtn.classList.remove('bg-amber-800', 'text-white', 'shadow-sm');
+        grabToolBtn.classList.add('text-amber-950', 'hover:bg-amber-200/60');
+        canvas.style.cursor = 'crosshair';
+      } else {
+        grabToolBtn.classList.add('bg-amber-800', 'text-white', 'shadow-sm');
+        grabToolBtn.classList.remove('text-amber-950', 'hover:bg-amber-200/60');
+        drillToolBtn.classList.remove('bg-amber-800', 'text-white', 'shadow-sm');
+        drillToolBtn.classList.add('text-amber-950', 'hover:bg-amber-200/60');
+        canvas.style.cursor = 'grab';
+      }
+    }
+
+    grabToolBtn.addEventListener('click', () => { ensureAudio(); setTool('grab'); });
+    drillToolBtn.addEventListener('click', () => { ensureAudio(); setTool('drill'); });
+
+    pinTorsoBtn.addEventListener('click', () => {
+      ensureAudio();
+      isBodyPinned = !isBodyPinned;
+      for (const p of pieces) {
+        if (p.partType === 'torso') p.pinned = isBodyPinned;
+      }
+      updatePinBtnUI();
+    });
+
+    slowMoBtn.addEventListener('click', () => {
+      ensureAudio();
+      isSlowMo = !isSlowMo;
+      if (isSlowMo) {
+        slowMoBtn.classList.add('bg-sky-200', 'border-sky-600');
+        slowMoBtn.classList.remove('bg-white');
+      } else {
+        slowMoBtn.classList.remove('bg-sky-200', 'border-sky-600');
+        slowMoBtn.classList.add('bg-white');
+      }
+    });
+
+    muteBtn.addEventListener('click', () => {
+      isMuted = !isMuted;
+      muteBtn.textContent = isMuted ? '🔇 Muted' : '🔊 Sound';
+      if (isMuted) stopDrillSound();
+      else ensureAudio();
+    });
+
+    respawnBtn.addEventListener('click', () => {
+      ensureAudio();
+      spawnMonkey();
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyR') spawnMonkey();
+      else if (e.code === 'KeyG' || e.code === 'Digit1') setTool('grab');
+      else if (e.code === 'KeyD' || e.code === 'Digit2') setTool('drill');
+      else if (e.code === 'Space') {
+        e.preventDefault();
+        slowMoBtn.click();
+      }
+    });
+
+    window.addEventListener('resize', () => {
+      resize();
+      render();
+    });
+
+    function loop(timestamp) {
+      if (!lastTime) lastTime = timestamp;
+      const dt = (timestamp - lastTime) / 1000;
+      lastTime = timestamp;
+
+      stepPhysics(dt);
+      render();
+
+      animFrameId = requestAnimationFrame(loop);
+    }
+
+    window.onload = () => {
+      resize();
+      spawnMonkey();
+      if (animFrameId) cancelAnimationFrame(animFrameId);
+      animFrameId = requestAnimationFrame(loop);
+    };
+  })();
+  </script>
+</body>
+</html>
